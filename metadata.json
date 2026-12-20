@@ -1,0 +1,12 @@
+{
+  "name": "Z-Core Ghost Tracker",
+  "description": "Expert mobile distance tracker and terminal execution environment.",
+  "requestFramePermissions": [
+    "geolocation",
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
