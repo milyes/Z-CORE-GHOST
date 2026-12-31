@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   ShieldCheck,
   TerminalSquare,
@@ -28,7 +28,17 @@ import {
   Upload,
   Eye,
   X,
+  Radio,
+  Search,
+  Filter,
+  Phone,
+  RotateCcw,
+  Check,
+  Crosshair,
+  Share2,
 } from "lucide-react";
+import TacticalRadarChart, { RadarTarget } from "./components/TacticalRadarChart";
+import ExportManagerModal from "./components/ExportManagerModal";
 
 interface InjectedDevice {
   uid: string;
@@ -39,6 +49,7 @@ interface InjectedDevice {
   notificationId?: string;
   locale: string;
   lastSeen: string;
+  phoneNumber?: string;
 }
 
 interface InjectedMeta {
@@ -96,6 +107,52 @@ export default function App() {
   const [selectedInjectedId, setSelectedInjectedId] = useState<string | null>(null);
   const [showRawHtmlViewer, setShowRawHtmlViewer] = useState<boolean>(false);
   const [injectedHtmlSrc, setInjectedHtmlSrc] = useState<string>("/assets/aistudio/mobile_devices_1c1fa5aa.html");
+  const [leftVisualizerMode, setLeftVisualizerMode] = useState<'RADAR' | 'MAP' | 'DUAL'>('RADAR');
+  const [radarActiveTargetId, setRadarActiveTargetId] = useState<string | null>(null);
+  const [showExportManager, setShowExportManager] = useState<boolean>(false);
+
+  // Search & Filter state for injected mobile devices
+  const [deviceSearchQuery, setDeviceSearchQuery] = useState<string>("");
+  const [selectedOsFilter, setSelectedOsFilter] = useState<string>("ALL");
+  const [selectedLocaleFilter, setSelectedLocaleFilter] = useState<string>("ALL");
+
+  const uniqueOsList = useMemo(() => {
+    const set = new Set<string>();
+    injectedDevices.forEach((d) => {
+      if (d.os) set.add(d.os);
+    });
+    return Array.from(set).sort();
+  }, [injectedDevices]);
+
+  const uniqueLocales = useMemo(() => {
+    const set = new Set<string>();
+    injectedDevices.forEach((d) => {
+      if (d.locale) set.add(d.locale);
+    });
+    return Array.from(set).sort();
+  }, [injectedDevices]);
+
+  const filteredInjectedDevices = useMemo(() => {
+    const q = deviceSearchQuery.trim().toLowerCase();
+    const cleanQ = q.replace(/[\s\-\(\)\.]/g, '');
+    return injectedDevices.filter((dev) => {
+      if (selectedOsFilter !== "ALL" && dev.os !== selectedOsFilter) return false;
+      if (selectedLocaleFilter !== "ALL" && dev.locale !== selectedLocaleFilter) return false;
+      if (q) {
+        const matchModel = dev.model?.toLowerCase().includes(q);
+        const matchOs = dev.os?.toLowerCase().includes(q);
+        const matchLocale = dev.locale?.toLowerCase().includes(q);
+        const matchId = dev.deviceId?.toLowerCase().includes(q);
+        const matchAd = dev.adId?.toLowerCase().includes(q);
+        const cleanPhone = dev.phoneNumber ? dev.phoneNumber.toLowerCase().replace(/[\s\-\(\)\.]/g, '') : '';
+        const matchPhone = cleanPhone.includes(cleanQ);
+        if (!matchModel && !matchOs && !matchLocale && !matchId && !matchAd && !matchPhone) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [injectedDevices, deviceSearchQuery, selectedOsFilter, selectedLocaleFilter]);
 
   const deviceSpecs = {
     platform: typeof navigator !== 'undefined' ? (navigator.platform || 'UNKNOWN') : 'UNKNOWN',
@@ -656,8 +713,10 @@ export default function App() {
     if (!isRealMode) {
       setTargetName(`${dev.model} [${dev.locale}]`);
     }
+    const displayedPhone = dev.phoneNumber || dev.deviceId;
+    setSearchNumber(displayedPhone);
     setResultData({
-      cellularNumber: dev.deviceId,
+      cellularNumber: displayedPhone,
       network: `INJECTION HTML (${dev.locale})`,
       device: `${dev.model} // ${dev.os}`,
       accuracy: dev.adId,
@@ -670,7 +729,7 @@ export default function App() {
       setLogs((prev) => [
         ...prev,
         `[INJECT] CIBLE VERROUILLEE: ${dev.model} (${dev.os})`,
-        `[INJECT] ID APPAREIL: ${dev.deviceId} | ID PUB: ${dev.adId} | LOCALE: ${dev.locale}`,
+        `[INJECT] NUMERO MOBILE: ${displayedPhone} | ID PUB: ${dev.adId} | LOCALE: ${dev.locale}`,
       ]);
     }
   };
@@ -709,6 +768,25 @@ export default function App() {
           const notificationId = fields["ID des notifications"] || undefined;
           const locale = fields["Device Locale"] || "fr_FR";
 
+          // Compute or extract realistic cellular mobile number
+          let rawPhone = fields["Numéro de téléphone"] || fields["Numéro mobile"] || fields["Phone number"] || fields["Mobile"] || "";
+          if (!rawPhone) {
+            let h = 0;
+            const seed = `${deviceId}-${index}`;
+            for (let i = 0; i < seed.length; i++) {
+              h = (h << 5) - h + seed.charCodeAt(i);
+            }
+            const pos = Math.abs(h);
+            if (locale.includes("CA") || locale.includes("US")) {
+              const p1 = (pos % 800 + 100).toString();
+              const p2 = ((pos >> 3) % 9000 + 1000).toString();
+              rawPhone = `+1 (514) ${p1}-${p2}`;
+            } else {
+              const p = (pos % 90000000 + 10000000).toString().replace(/(\d{2})(\d{2})(\d{2})(\d{2})/, "$1 $2 $3 $4");
+              rawPhone = `+33 6 ${p}`;
+            }
+          }
+
           return {
             uid: `${deviceId}-${index}`,
             os,
@@ -718,6 +796,7 @@ export default function App() {
             notificationId,
             locale,
             lastSeen,
+            phoneNumber: rawPhone,
           };
         })
         .filter((d) => d.model || d.deviceId);
@@ -954,6 +1033,14 @@ export default function App() {
               [ INJECT HTML ]
             </button>
             <button
+              onClick={() => setShowExportManager(true)}
+              className="border px-3 py-1 flex items-center justify-center gap-1.5 text-xs font-bold transition-all bg-emerald-950/70 hover:bg-emerald-900 border-emerald-500 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+              title="Ouvrir le gestionnaire d'exportation (JSON, CSV, Rapport TXT)"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+              [ EXPORT MANAGER ]
+            </button>
+            <button
               onClick={toggleRealMode}
               className={`border px-3 py-1 flex items-center justify-center text-xs font-bold transition-all ${isRealMode ? "bg-red-900/40 border-red-500 text-red-500 animate-pulse" : "bg-amber-900/20 hover:bg-amber-900/40 border-amber-800 text-amber-500"}`}
             >
@@ -1026,48 +1113,116 @@ export default function App() {
             </div>
           </div>
 
-          {/* Map visualization component below Radar */}
-          <div className="border border-emerald-900/40 bg-zinc-950/50 p-0 rounded-sm relative overflow-hidden h-48 md:h-64 flex flex-col items-center justify-center group/map">
-            {/* Base Map Layer */}
-            <div
-              className="absolute inset-0 pointer-events-none transition-all duration-[2500ms] ease-linear"
-              style={{
-                backgroundImage: isSatelliteMode
-                  ? "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.15'/%3E%3C/svg%3E\"), radial-gradient(circle at center, rgba(16, 185, 129, 0.4) 0%, transparent 80%)"
-                  : "radial-gradient(circle at center, rgba(16, 185, 129, 0.2) 0%, transparent 60%), linear-gradient(rgba(16, 185, 129, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(16, 185, 129, 0.1) 1px, transparent 1px)",
-                backgroundSize: isSatelliteMode
-                  ? "200px 200px, 100% 100%"
-                  : "100% 100%, 20px 20px, 20px 20px",
-                backgroundPosition: isSatelliteMode
-                  ? `${coords.lng * 1000}px ${coords.lat * 1000}px, center`
-                  : `0 0, ${coords.lng * 5000}px ${coords.lat * 5000}px, ${coords.lng * 5000}px ${coords.lat * 5000}px`,
-                opacity: isSatelliteMode ? 0.4 : 0.2,
-                filter: isSatelliteMode
-                  ? "contrast(200%) brightness(80%) sepia(50%) hue-rotate(90deg)"
-                  : "none",
-              }}
-            />
-            <MapPin className="w-8 h-8 text-emerald-500 z-10 drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none mix-blend-screen opacity-30">
-              <div className="w-24 h-24 border border-emerald-500/30 rounded-full animate-ping [animation-duration:3s]"></div>
-            </div>
-
-            {/* Map overlays */}
-            <button
-              onClick={() => setIsSatelliteMode(!isSatelliteMode)}
-              className="absolute top-2 left-2 z-20 text-[10px] bg-emerald-900/40 hover:bg-emerald-800/60 border border-emerald-800 px-2 py-1 text-emerald-500 transition-colors opacity-0 group-hover/map:opacity-100 focus:opacity-100"
-            >
-              [{isSatelliteMode ? "VECTORIEL" : "SAT"} MODE]
-            </button>
-            <div className="absolute top-2 right-2 text-[10px] text-emerald-400 font-mono bg-black/60 px-2 py-1 border border-emerald-900/50">
-              {coords.lat.toFixed(4)}N {Math.abs(coords.lng).toFixed(4)}W
-            </div>
-            <div className="absolute bottom-2 left-2 text-[10px] text-emerald-700 font-mono flex items-center gap-1">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>{" "}
-              LIAISON-SAT ACTIVE //{" "}
-              {isSatelliteMode ? "RENDU SATELLITE" : "RENDU VECTORIEL"}
+          {/* Spatial Visualizer Switcher */}
+          <div className="flex items-center justify-between bg-zinc-950/80 border border-emerald-900/40 p-1.5 text-[10px] font-mono">
+            <span className="text-emerald-600 font-bold px-1 flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" /> SPATIAL:
+            </span>
+            <div className="flex gap-1">
+              <button
+                onClick={() => setLeftVisualizerMode('RADAR')}
+                className={`px-2 py-0.5 border transition-all ${
+                  leftVisualizerMode === 'RADAR'
+                    ? 'bg-emerald-900/50 border-emerald-400 text-emerald-300 font-bold shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                    : 'bg-black/50 border-gray-800 text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                [ RADAR D3 ]
+              </button>
+              <button
+                onClick={() => setLeftVisualizerMode('MAP')}
+                className={`px-2 py-0.5 border transition-all ${
+                  leftVisualizerMode === 'MAP'
+                    ? 'bg-emerald-900/50 border-emerald-400 text-emerald-300 font-bold'
+                    : 'bg-black/50 border-gray-800 text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                [ CARTE SAT ]
+              </button>
+              <button
+                onClick={() => setLeftVisualizerMode('DUAL')}
+                className={`px-2 py-0.5 border transition-all ${
+                  leftVisualizerMode === 'DUAL'
+                    ? 'bg-emerald-900/50 border-emerald-400 text-emerald-300 font-bold'
+                    : 'bg-black/50 border-gray-800 text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                [ COMBINÉ ]
+              </button>
             </div>
           </div>
+
+          {/* D3 Tactical Radar Visualizer */}
+          {(leftVisualizerMode === 'RADAR' || leftVisualizerMode === 'DUAL') && (
+            <TacticalRadarChart
+              primaryTarget={{
+                name: targetName,
+                distance: distance,
+                coords: coords,
+                isRealMode: isRealMode,
+              }}
+              networkTargets={networkScan}
+              injectedDevices={filteredInjectedDevices}
+              activeTargetId={radarActiveTargetId}
+              onSelectTarget={(target: RadarTarget) => {
+                setRadarActiveTargetId(target.id);
+                setTargetName(target.name);
+                if (target.type !== 'PRIMARY') {
+                  setDistance(target.distance);
+                  setLogs((prev) => [
+                    ...prev,
+                    `[RADAR D3] CIBLE VERROUILLEE: ${target.name} (${target.signal} dBm, AZIMUT ${Math.round(target.bearing)}°)`,
+                  ]);
+                }
+              }}
+              deviceHeading={orientation.alpha}
+            />
+          )}
+
+          {/* Map visualization component below Radar */}
+          {(leftVisualizerMode === 'MAP' || leftVisualizerMode === 'DUAL') && (
+            <div className="border border-emerald-900/40 bg-zinc-950/50 p-0 rounded-sm relative overflow-hidden h-48 md:h-64 flex flex-col items-center justify-center group/map">
+              {/* Base Map Layer */}
+              <div
+                className="absolute inset-0 pointer-events-none transition-all duration-[2500ms] ease-linear"
+                style={{
+                  backgroundImage: isSatelliteMode
+                    ? "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.15'/%3E%3C/svg%3E\"), radial-gradient(circle at center, rgba(16, 185, 129, 0.4) 0%, transparent 80%)"
+                    : "radial-gradient(circle at center, rgba(16, 185, 129, 0.2) 0%, transparent 60%), linear-gradient(rgba(16, 185, 129, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(16, 185, 129, 0.1) 1px, transparent 1px)",
+                  backgroundSize: isSatelliteMode
+                    ? "200px 200px, 100% 100%"
+                    : "100% 100%, 20px 20px, 20px 20px",
+                  backgroundPosition: isSatelliteMode
+                    ? `${coords.lng * 1000}px ${coords.lat * 1000}px, center`
+                    : `0 0, ${coords.lng * 5000}px ${coords.lat * 5000}px, ${coords.lng * 5000}px ${coords.lat * 5000}px`,
+                  opacity: isSatelliteMode ? 0.4 : 0.2,
+                  filter: isSatelliteMode
+                    ? "contrast(200%) brightness(80%) sepia(50%) hue-rotate(90deg)"
+                    : "none",
+                }}
+              />
+              <MapPin className="w-8 h-8 text-emerald-500 z-10 drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none mix-blend-screen opacity-30">
+                <div className="w-24 h-24 border border-emerald-500/30 rounded-full animate-ping [animation-duration:3s]"></div>
+              </div>
+
+              {/* Map overlays */}
+              <button
+                onClick={() => setIsSatelliteMode(!isSatelliteMode)}
+                className="absolute top-2 left-2 z-20 text-[10px] bg-emerald-900/40 hover:bg-emerald-800/60 border border-emerald-800 px-2 py-1 text-emerald-500 transition-colors opacity-0 group-hover/map:opacity-100 focus:opacity-100"
+              >
+                [{isSatelliteMode ? "VECTORIEL" : "SAT"} MODE]
+              </button>
+              <div className="absolute top-2 right-2 text-[10px] text-emerald-400 font-mono bg-black/60 px-2 py-1 border border-emerald-900/50">
+                {coords.lat.toFixed(4)}N {Math.abs(coords.lng).toFixed(4)}W
+              </div>
+              <div className="absolute bottom-2 left-2 text-[10px] text-emerald-700 font-mono flex items-center gap-1">
+                <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>{" "}
+                LIAISON-SAT ACTIVE //{" "}
+                {isSatelliteMode ? "RENDU SATELLITE" : "RENDU VECTORIEL"}
+              </div>
+            </div>
+          )}
 
           {/* AV Intercept Panel */}
           <div className="border border-emerald-900/40 bg-zinc-950/50 p-4 rounded-sm flex flex-col gap-2 relative">
@@ -1167,11 +1322,19 @@ export default function App() {
                 {isAutoScroll ? "[ DEFILEMENT AUTO ]" : "[ DEFILEMENT MANUEL ]"}
               </button>
               <button
+                onClick={() => setShowExportManager(true)}
+                className="text-xs bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500 px-3 py-1 flex items-center gap-1.5 transition-colors text-emerald-300 font-mono tracking-widest uppercase shadow-[0_0_8px_rgba(16,185,129,0.25)]"
+                title="Ouvrir le gestionnaire d'exportation (JSON, CSV, Rapport TXT)"
+              >
+                <Share2 className="w-3 h-3 text-emerald-400" />
+                EXPORT MANAGER
+              </button>
+              <button
                 onClick={handleDownloadLog}
                 className="text-xs bg-emerald-900/40 hover:bg-emerald-800 border border-emerald-700 px-3 py-1 flex items-center gap-1 transition-colors text-emerald-400 font-mono tracking-widest uppercase"
               >
                 <Download className="w-3 h-3" />
-                JOURNAL D'AUDIT
+                LOGS BRUTS
               </button>
             </div>
           </h2>
@@ -1580,6 +1743,10 @@ export default function App() {
                            <span className="truncate max-w-[95px]">{selectedInjectedDevice.os}</span>
                          </div>
                          <div className="flex justify-between">
+                           <span className="text-gray-500">N° MOBILE</span>
+                           <span className="text-emerald-300 font-bold truncate max-w-[95px]">{selectedInjectedDevice.phoneNumber || "---"}</span>
+                         </div>
+                         <div className="flex justify-between">
                            <span className="text-gray-500">ID DEV</span>
                            <span className="truncate max-w-[95px]">{selectedInjectedDevice.deviceId}</span>
                          </div>
@@ -1704,7 +1871,7 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-emerald-900/40 pb-1.5">
               <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1.5 tracking-wider">
                 <FileCode2 className="w-3.5 h-3.5" />
-                INJECTION APPAREILS ({injectedDevices.length})
+                APPAREILS INJECTÉS ({filteredInjectedDevices.length}/{injectedDevices.length})
               </span>
               <div className="flex items-center gap-1">
                 <input
@@ -1730,6 +1897,14 @@ export default function App() {
                   <Eye className="w-2.5 h-2.5" />
                   SOURCE
                 </button>
+                <button
+                  onClick={() => setShowExportManager(true)}
+                  className="text-[9px] px-1.5 py-0.5 border border-emerald-600 bg-emerald-950/60 hover:bg-emerald-900 text-emerald-300 flex items-center gap-1 font-bold"
+                  title="Exporter les données (JSON, CSV, Rapport)"
+                >
+                  <Share2 className="w-2.5 h-2.5 text-emerald-400" />
+                  EXPORT
+                </button>
               </div>
             </div>
 
@@ -1740,33 +1915,166 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
-              {injectedDevices.map((dev) => {
+            {/* Search Bar & Filters */}
+            <div className="flex flex-col gap-2 border-b border-emerald-950 pb-2">
+              {/* Search Bar with Mobile Number, Model, OS, Locale */}
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-emerald-500 absolute left-2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={deviceSearchQuery}
+                  onChange={(e) => setDeviceSearchQuery(e.target.value)}
+                  placeholder="Rechercher modèle, OS, N° mobile..."
+                  className="w-full bg-black border border-emerald-900/70 text-emerald-300 text-[10px] pl-7 pr-7 py-1.5 focus:outline-none focus:border-emerald-500 font-mono placeholder:text-emerald-800"
+                />
+                {deviceSearchQuery && (
+                  <button
+                    onClick={() => setDeviceSearchQuery("")}
+                    className="absolute right-2 text-gray-500 hover:text-red-400"
+                    title="Effacer recherche"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Filters row: OS & Locale dropdowns */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[8px] text-emerald-600 font-bold flex items-center gap-1 uppercase">
+                    <Filter className="w-2.5 h-2.5 text-emerald-500" /> SYSTÈME (OS):
+                  </label>
+                  <select
+                    value={selectedOsFilter}
+                    onChange={(e) => setSelectedOsFilter(e.target.value)}
+                    className="bg-black border border-emerald-900/80 text-emerald-400 text-[9px] px-1.5 py-1 focus:outline-none focus:border-emerald-500 font-mono truncate"
+                  >
+                    <option value="ALL">TOUS LES OS ({uniqueOsList.length})</option>
+                    {uniqueOsList.map((os) => (
+                      <option key={os} value={os} className="bg-zinc-950 text-emerald-400">
+                        {os}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[8px] text-emerald-600 font-bold flex items-center gap-1 uppercase">
+                    <Globe className="w-2.5 h-2.5 text-emerald-500" /> LOCALE / PAYS:
+                  </label>
+                  <select
+                    value={selectedLocaleFilter}
+                    onChange={(e) => setSelectedLocaleFilter(e.target.value)}
+                    className="bg-black border border-emerald-900/80 text-emerald-400 text-[9px] px-1.5 py-1 focus:outline-none focus:border-emerald-500 font-mono truncate"
+                  >
+                    <option value="ALL">TOUTES LOCALES ({uniqueLocales.length})</option>
+                    {uniqueLocales.map((loc) => (
+                      <option key={loc} value={loc} className="bg-zinc-950 text-emerald-400">
+                        {loc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Filter feedback & Reset button */}
+              {(selectedOsFilter !== "ALL" || selectedLocaleFilter !== "ALL" || deviceSearchQuery) && (
+                <div className="flex justify-between items-center bg-emerald-950/30 border border-emerald-900/40 px-2 py-1 text-[9px]">
+                  <span className="text-emerald-400">
+                    RÉSULTATS: <strong className="text-emerald-200">{filteredInjectedDevices.length}</strong> / {injectedDevices.length}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setDeviceSearchQuery("");
+                      setSelectedOsFilter("ALL");
+                      setSelectedLocaleFilter("ALL");
+                    }}
+                    className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-bold underline"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" /> RÉINITIALISER
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Injected Devices Filtered List */}
+            <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1">
+              {filteredInjectedDevices.map((dev) => {
                 const isSelected = selectedInjectedId === dev.uid;
                 return (
-                  <button
+                  <div
                     key={dev.uid}
-                    onClick={() => selectInjectedDevice(dev)}
-                    className={`w-full text-left p-2 border transition-colors text-[10px] flex flex-col gap-0.5 ${
+                    className={`w-full p-2 border transition-all text-[10px] flex flex-col gap-1.5 ${
                       isSelected
-                        ? "border-emerald-500 bg-emerald-900/30 text-emerald-300"
+                        ? "border-emerald-500 bg-emerald-900/30 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.2)]"
                         : "border-gray-800 bg-gray-950/70 hover:border-emerald-800 text-emerald-500"
                     }`}
                   >
                     <div className="flex justify-between items-center font-bold">
-                      <span>{dev.model}</span>
-                      <span className="text-[8px] px-1 border border-emerald-800 text-emerald-400">
-                        {dev.locale}
-                      </span>
+                      <span className="text-emerald-300 font-bold">{dev.model}</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[8px] px-1 border border-emerald-800 bg-emerald-950/60 text-emerald-400 font-mono">
+                          {dev.locale}
+                        </span>
+                        <span className="text-[8px] px-1 border border-zinc-700 bg-zinc-900 text-gray-400 font-mono truncate max-w-[80px]">
+                          {dev.os}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-[9px] text-gray-400 truncate">{dev.os}</div>
-                    <div className="text-[8px] text-emerald-700 font-mono truncate">
-                      ID: {dev.deviceId}
+
+                    {/* Prominent Cellular Mobile Number */}
+                    {dev.phoneNumber && (
+                      <div className="flex justify-between items-center bg-black/60 border border-emerald-900/40 px-2 py-1">
+                        <span className="text-[9px] text-gray-400 flex items-center gap-1">
+                          <Phone className="w-2.5 h-2.5 text-emerald-400" /> N° MOBILE:
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-300 tracking-wider font-mono">
+                          {dev.phoneNumber}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between text-[8px] text-gray-400 font-mono">
+                      <span className="truncate max-w-[120px]" title={dev.deviceId}>ID: {dev.deviceId}</span>
+                      <span>PUB: {dev.adId.slice(0, 8)}..</span>
                     </div>
-                    <div className="text-[8px] text-gray-500">{dev.lastSeen}</div>
-                  </button>
+
+                    <div className="flex justify-between items-center pt-1 border-t border-emerald-950/60">
+                      <span className="text-[8px] text-gray-500">{dev.lastSeen}</span>
+                      <button
+                        onClick={() => selectInjectedDevice(dev)}
+                        className={`text-[9px] px-2 py-0.5 border font-bold flex items-center gap-1 transition-all ${
+                          isSelected
+                            ? "bg-emerald-600 text-black border-emerald-400 font-black"
+                            : "bg-emerald-950/60 hover:bg-emerald-800/60 border-emerald-700 text-emerald-300"
+                        }`}
+                      >
+                        {isSelected ? <Check className="w-2.5 h-2.5" /> : <Crosshair className="w-2.5 h-2.5" />}
+                        {isSelected ? "VERROUILLÉ" : "TRAQUER CE MOBILE"}
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
+
+              {filteredInjectedDevices.length === 0 && injectedDevices.length > 0 && (
+                <div className="text-center py-4 text-emerald-700 border border-dashed border-emerald-900/60 bg-black/50 p-3 flex flex-col items-center gap-2">
+                  <span className="text-[10px] text-gray-400">
+                    AUCUN APPAREIL NE CORRESPOND À LA RECHERCHE OU AUX FILTRES.
+                  </span>
+                  <button
+                    onClick={() => {
+                      setDeviceSearchQuery("");
+                      setSelectedOsFilter("ALL");
+                      setSelectedLocaleFilter("ALL");
+                    }}
+                    className="text-[9px] px-2 py-1 bg-emerald-900/40 border border-emerald-600 text-emerald-400 hover:bg-emerald-800/60"
+                  >
+                    RÉINITIALISER LES FILTRES
+                  </button>
+                </div>
+              )}
+
               {injectedDevices.length === 0 && (
                 <button
                   onClick={handleInjectDefaultAsset}
@@ -1806,6 +2114,27 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Export Manager Modal */}
+      <ExportManagerModal
+        isOpen={showExportManager}
+        onClose={() => setShowExportManager(false)}
+        data={{
+          primaryTarget: {
+            name: targetName,
+            distance: distance,
+            coords: coords,
+            isRealMode: isRealMode,
+            realGeoSource: realGeoSource,
+          },
+          injectedDevices: injectedDevices,
+          injectedMeta: injectedMeta,
+          networkScan: networkScan,
+          logs: logs,
+          realNetworkInfo: realNetworkInfo,
+          deviceSpecs: deviceSpecs,
+        }}
+      />
 
       <style
         dangerouslySetInnerHTML={{
